@@ -21,17 +21,20 @@ export function WebsiteInquiryOperations({ onChanged }: { onChanged: () => Promi
       await load(); await onChanged();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
+  // A home check contact without permission is a record, not a follow-up.
+  const label = (p: Inquiry) => p.type === 'care_company' ? 'Care company' : p.type === 'home_check' ? 'Home check started' : 'Website contact';
   return <section aria-labelledby="website-inquiries-title">
-    <div className="section-heading"><h2 id="website-inquiries-title">Website inquiries</h2><button className="app-secondary" onClick={load}>Refresh website inquiries</button></div>
+    <div className="section-heading"><h2 id="website-inquiries-title">Home checks and website inquiries</h2><button className="app-secondary" onClick={load}>Refresh inquiries</button></div>
     {error && <p role="alert">{error}</p>}
     {items.length ? items.map(p => <article className="account-card lead-card" id={`inquiry-${p.id}`} key={p.id}>
-      <p className="lead-card__meta"><span className="lead-chip">{p.type === 'care_company' ? 'Care company' : 'Website contact'}</span>{new Date(p.created_at).toLocaleDateString()}{p.closed_at ? ', closed' : ''}</p>
+      <p className="lead-card__meta"><span className="lead-chip">{label(p)}</span>{new Date(p.created_at).toLocaleDateString()}{p.closed_at ? ', closed' : ''}</p>
       <h3>{p.name}{p.company_name ? `, ${p.company_name}` : ''}</h3>
       <p>{p.email || 'No email'}{p.phone ? `, ${p.phone}` : ''}</p>
-      {p.type === 'care_company' ? <p>Role: {p.role}. Approximate clients: {p.client_count || 'Not provided'}.</p> : <p>Help is for: {{ myself: 'Myself', parent_or_relative: 'A parent or relative', someone_else: 'Someone else' }[p.relationship] || p.relationship}. ZIP: {p.postal_code || 'Not provided'}.</p>}
-      <p className="lead-card__message" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{p.message}</p>
-      <p>Permission for MyIntel to contact this person: yes. Recorded {new Date(p.consent_at).toLocaleString()}.</p>
-      {!p.closed_at && <><p className={p.coordinator_name ? "lead-card__owner" : "lead-card__owner is-open"}>{p.coordinator_name ? `Coordinator: ${p.coordinator_name}` : 'Needs an owner'}</p><div className="inline-actions"><button className="app-secondary" disabled={busy} onClick={() => update(p.id, 'claim')}>Take responsibility</button><button className="app-secondary" disabled={busy} onClick={() => update(p.id, 'release')}>Return to queue</button><button className="app-secondary" disabled={busy} onClick={() => update(p.id, 'close')}>Close follow-up</button></div></>}
-    </article>) : !error && <p>No website inquiries yet.</p>}
+      {p.type === 'home_check' ? null : p.type === 'care_company' ? <p>Role: {p.role}. Approximate clients: {p.client_count || 'Not provided'}.</p> : <p>Help is for: {{ myself: 'Myself', parent_or_relative: 'A parent or relative', someone_else: 'Someone else' }[p.relationship] || p.relationship}. ZIP: {p.postal_code || 'Not provided'}.</p>}
+      {p.type !== 'home_check' && <p className="lead-card__message" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{p.message}</p>}
+      <p>{p.consent_at ? <>Permission for MyIntel to contact this person: yes. Recorded {new Date(p.consent_at).toLocaleString()}.</> : 'No permission to contact. Do not follow up.'}{p.type === 'home_check' && ' Email not verified.'}</p>
+      {!p.closed_at && !p.consent_at && <div className="inline-actions"><button className="app-secondary" disabled={busy} onClick={() => update(p.id, 'close')}>Clear from inbox</button></div>}
+      {!p.closed_at && !!p.consent_at && <><p className={p.coordinator_name ? "lead-card__owner" : "lead-card__owner is-open"}>{p.coordinator_name ? `Coordinator: ${p.coordinator_name}` : 'Needs an owner'}</p><div className="inline-actions"><button className="app-secondary" disabled={busy} onClick={() => update(p.id, 'claim')}>Take responsibility</button><button className="app-secondary" disabled={busy} onClick={() => update(p.id, 'release')}>Return to queue</button><button className="app-secondary" disabled={busy} onClick={() => update(p.id, 'close')}>Close follow-up</button></div></>}
+    </article>) : !error && <p>No home check contacts or website inquiries yet.</p>}
   </section>;
 }

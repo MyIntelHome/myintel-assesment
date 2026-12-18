@@ -532,3 +532,15 @@ button[aria-pressed="true"] .option-mark::after { content: ""; position: absolut
   .app-shell:not(.app-shell--focus) > #app-content { padding-bottom: 12px; }
   .ops-tabs { display: grid; grid-template-columns: repeat(2,1fr); width: 100%; } .ops-hub .ops-metrics { grid-template-columns: 1fr; }
 }
+
+/* ── who is doing the check ────────────────────────────── */
+.contact-step form { display: grid; gap: 18px; margin-top: 8px; }
+.contact-step form > label:not(.contact-step__consent) { display: grid; gap: 8px; font-family: var(--display); font-weight: 700; color: var(--nl-navy); }
+.family-v2.contact-step input:not([type="checkbox"]) { min-height: 58px; padding: 14px 16px; border: 1.5px solid #8090a5; border-radius: 16px; font-family: var(--body); font-size: 1.1rem; font-weight: 400; }
+.family-v2.contact-step input[aria-invalid="true"] { border-color: #9e342a; }
+.contact-step__error { margin: 0; padding: 12px 16px; border-radius: var(--nl-r-md); background: #f9e8e6; color: #7d2019; font-weight: 700; }
+.contact-step__consent { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; } .contact-step__consent small { color: var(--nl-muted); }
+.family-v2.contact-step .contact-step__consent input { width: 26px; height: 26px; min-height: 0; flex: none; margin: 1px 0 0; accent-color: var(--nl-navy); }
+.contact-step .family-v2__fine-print { margin: 0; } .contact-step .family-v2__fine-print a { color: var(--nl-blue); text-decoration: underline; text-underline-offset: 3px; }
+.family-v2 .contact-step__consent, .family-v2 .contact-step__consent span { font-family: var(--body); font-size: 1rem; font-weight: 600; line-height: 1.45; }
+.family-v2 .contact-step__consent small { font-size: .9rem; font-weight: 400; }

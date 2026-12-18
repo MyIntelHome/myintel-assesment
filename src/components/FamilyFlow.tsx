@@ -25,6 +25,8 @@ import {familyTemplateFor,profileLines,homeQuestionText,activeHomeSpaces} from "
 import {HomeSetup} from "./HomeSetup";
 import {HomeInsights,HomeContextDetails} from "./HomeInsights";
 import {HomeSectionPause} from "./HomeSectionPause";
+import {ContactStep} from "./ContactStep";
+import {retryContact} from "@/lib/check-contact";
 import {homeActionsText} from "@/domain/home-actions";
 import {funnelOnce} from "@/lib/funnel";
 import {PlanCapture} from "./PlanCapture";
@@ -155,9 +157,12 @@ export function FamilyFlow({
     headingRef.current?.focus({ preventScroll: true });
   }, [phase, roomIndex, questionIndex]);
 
+  // Contact details that could not be saved earlier are retried as the reader moves on.
+  useEffect(() => { if (phase !== "welcome") void retryContact(state.id); }, [state.id, phase, roomIndex]);
+
   if(phase==="home")return <HomeSetup api={api} step="home"/>;
   if(phase==="routine")return <HomeSetup api={api} step="routine"/>;
-  if(phase==="welcome")return <HomeSectionPause stage={0} eyebrow="A guided home check" art={<HomePrint done={0} total={5} size={150}/>} title="Let’s walk through the home together." detail="First a few optional questions about everyday life, then one room at a time. There are no wrong answers, and you can pause whenever you like." button="Begin"><HomeSetup api={api} step="routine"/></HomeSectionPause>;
+  if(phase==="welcome")return <HomeSectionPause stage={0} eyebrow="A guided home check" art={<HomePrint done={0} total={5} size={150}/>} title="Let’s walk through the home together." detail="First a few optional questions about everyday life, then one room at a time. There are no wrong answers, and you can pause whenever you like." button="Begin"><ContactStep caseId={state.id} user={user}><HomeSetup api={api} step="routine"/></ContactStep></HomeSectionPause>;
 
   if (phase === "rooms") {
     return (

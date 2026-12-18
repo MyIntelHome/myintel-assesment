@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { Database } from './api';
 import type { AccountUser } from '../src/domain/services';
-import { deliverMail, type LeadSettings } from './leads';
+import { countStatement, deliverMail, type LeadSettings } from './leads';
 
 const productionOrigins = ['https://www.myintelhome.com', 'https://myintelhome.com'];
 // Exact project preview origins only. Never allow the shared *.vercel.app suffix.
@@ -19,17 +19,17 @@ const inquirySchema = z.discriminatedUnion('type', [
   z.object({ ...common, type: z.literal('care_company'), companyName: text(150), role: text(100), clientCount: z.enum(['', '1-10', '11-50', '51-200', '200+']).default('') }).strict(),
 ]).refine(v => v.type === 'care_company' ? !!v.email : !!(v.email || v.phone));
 type Inquiry = z.infer<typeof inquirySchema>;
-export const inquiryLabel = (type: string) => type === 'care_company' ? 'Care company' : 'Website contact';
+export const inquiryLabel = (type: string) => type === 'care_company' ? 'Care company' : type === 'home_check' ? 'Home check started' : 'Website contact';
 const relationshipLabel = { myself: 'Myself', parent_or_relative: 'A parent or relative', someone_else: 'Someone else' };
 
 async function digest(value: string) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))), b => b.toString(16).padStart(2, '0')).join('');
 }
-async function limited(db: Database, request: Request, salt: string) {
+async function limited(db: Database, request: Request, salt: string, scope = 'website') {
   // Vercel overwrites X-Forwarded-For. Other adapters must supply a trusted proxy value.
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim().slice(0, 100) || 'unknown';
   const window = Math.floor(Date.now() / 900000);
-  const key = await digest(`${salt}:website:${window}:${ip}`);
+  const key = await digest(`${salt}:${scope}:${window}:${ip}`);
   const result = await db.prepare('INSERT INTO website_inquiry_limits(key,window,attempts) VALUES (?,?,1) ON CONFLICT(key) DO UPDATE SET attempts=attempts+1 WHERE attempts<10').bind(key, window).run();
   await db.prepare('DELETE FROM website_inquiry_limits WHERE window<?').bind(window - 2).run();
   return result.meta.changes !== 1;
@@ -101,17 +101,54 @@ export async function websiteInquiryRoute(request: Request, db: Database | undef
   } catch { return reply(false, 503); }
 }
 
+const checkContactSchema = z.object({ idempotencyKey: z.uuid(), name: text(100), email: z.email().max(254).transform(s => s.toLowerCase()), contactConsent: z.boolean(), website: z.string().max(200).default('') }).strict();
+/**
+ * Name and email given at the start of a home check, before any question. The
+ * caller has already checked that the request is same-origin. No answers are
+ * accepted here. An empty consent_at means no permission to follow up.
+ */
+export async function checkContactRoute(request: Request, db: Database | undefined, settings: LeadSettings) {
+  const reply = (ok: boolean, status: number, extra: Record<string, string> = {}) => Response.json({ ok }, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra } });
+  if (request.method !== 'POST') return reply(false, 405, { Allow: 'POST' });
+  if (!settings.enabled || !db || !settings.rateLimitSalt || !settings.origin?.startsWith('https://')) return reply(false, 503);
+  try {
+    if (await limited(db, request, settings.rateLimitSalt, 'check')) return reply(false, 429, { 'Retry-After': '900' });
+    let raw: unknown;
+    try { raw = await readInput(request); } catch { return reply(false, 400); }
+    const result = checkContactSchema.safeParse(raw);
+    if (!result.success) return reply(false, 400);
+    const v = result.data, id = v.idempotencyKey;
+    if (v.website) return reply(true, 200); // Honeypot: neither store nor notify.
+    const now = new Date().toISOString(), hash = await digest(JSON.stringify(v)), label = inquiryLabel('home_check');
+    const recipient = settings.staffEmail || 'austin@myintelhome.com';
+    const status = settings.deliveryEnabled && (settings.allowedEmails === undefined || settings.allowedEmails.includes(recipient.toLowerCase())) ? 'pending' : 'disabled';
+    const message = [`New MyIntel item: ${label}`, `Name: ${v.name}`, `Email: ${v.email} (not verified)`, `Permission for MyIntel to contact this person: yes. Recorded: ${now}`, `Open Operations: ${new URL(`/?view=operations&item=${id}`, settings.origin).href}`, 'No answers are included. No appointment is booked.'].join('\n');
+    if (!await db.prepare('SELECT id FROM website_inquiries WHERE id=?').bind(id).first()) await db.batch([
+      db.prepare("INSERT INTO website_inquiries(id,type,name,email,phone,relationship,postal_code,company_name,role,client_count,message,consent_at,payload_hash,created_at) VALUES (?,'home_check',?,?,'','','','','','',?,?,?,?) ON CONFLICT(id) DO NOTHING")
+        .bind(id, v.name, v.email, 'Started a home check.', v.contactConsent ? now : '', hash, now),
+      db.prepare("INSERT INTO website_inquiry_events(id,inquiry_id,actor_id,action,created_at) SELECT ?,?,'homecheck','submitted',? WHERE changes()=1").bind(crypto.randomUUID(), id, now),
+      countStatement(db, 'contact_saved'),
+      ...(v.contactConsent ? [db.prepare("INSERT INTO lead_mail(id,owner_id,kind,recipient,subject,text,status,created_at) SELECT ?,id,'staff',?,?,?,?,? FROM website_inquiries WHERE id=? AND payload_hash=? ON CONFLICT(id) DO NOTHING")
+        .bind(`staff-website:${id}`, recipient, `MyIntel: ${label}`, message, status, now, id, hash)] : []),
+    ]);
+    const row = await db.prepare('SELECT payload_hash FROM website_inquiries WHERE id=?').bind(id).first<{ payload_hash: string }>();
+    if (row?.payload_hash !== hash) return reply(false, 409);
+    if (v.contactConsent) await deliverMail(db, settings, `staff-website:${id}`);
+    return reply(true, 200);
+  } catch { return reply(false, 503); }
+}
+
 export async function websiteInquiryAdminRoute(request: Request, db: Database, user: AccountUser | null) {
   const path = new URL(request.url).pathname;
   if (path !== '/api/admin/website-inquiries' && !/^\/api\/admin\/website-inquiries\/[\w-]+$/.test(path)) return null;
   const reply = (data: unknown, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
   if (!user) return reply({ error: 'Sign in to continue.' }, 401);
   if (!user.isAdmin) return reply({ error: 'MyIntel staff access required.' }, 403);
-  if (path === '/api/admin/website-inquiries' && request.method === 'GET') return reply({ inquiries: (await db.prepare('SELECT id,type,name,email,phone,relationship,postal_code,company_name,role,client_count,message,consent_at,created_at,coordinator_id,coordinator_name,closed_at FROM website_inquiries ORDER BY closed_at IS NOT NULL,created_at ASC LIMIT 200').all()).results });
+  if (path === '/api/admin/website-inquiries' && request.method === 'GET') return reply({ inquiries: (await db.prepare('SELECT id,type,name,email,phone,relationship,postal_code,company_name,role,client_count,message,consent_at,created_at,coordinator_id,coordinator_name,closed_at FROM website_inquiries ORDER BY closed_at IS NOT NULL,consent_at=\'\',CASE WHEN consent_at=\'\' THEN NULL ELSE created_at END ASC,created_at DESC LIMIT 200').all()).results });
   const id = path.split('/')[4];
   if (id && request.method === 'PATCH') {
     const v = z.object({ action: z.enum(['claim', 'release', 'close']) }).strict().parse(await readInput(request));
-    const sql = v.action === 'claim' ? 'UPDATE website_inquiries SET coordinator_id=?,coordinator_name=? WHERE id=? AND closed_at IS NULL AND coordinator_id IS NULL' : v.action === 'release' ? 'UPDATE website_inquiries SET coordinator_id=NULL,coordinator_name=NULL WHERE id=? AND coordinator_id=? AND closed_at IS NULL' : 'UPDATE website_inquiries SET closed_at=? WHERE id=? AND coordinator_id=? AND closed_at IS NULL';
+    const sql = v.action === 'claim' ? 'UPDATE website_inquiries SET coordinator_id=?,coordinator_name=? WHERE id=? AND consent_at<>\'\' AND closed_at IS NULL AND coordinator_id IS NULL' : v.action === 'release' ? 'UPDATE website_inquiries SET coordinator_id=NULL,coordinator_name=NULL WHERE id=? AND coordinator_id=? AND closed_at IS NULL' : 'UPDATE website_inquiries SET closed_at=? WHERE id=? AND (coordinator_id=? OR consent_at=\'\') AND closed_at IS NULL';
     const args = v.action === 'claim' ? [user.id, user.name, id] : v.action === 'release' ? [id, user.id] : [new Date().toISOString(), id, user.id];
     const r = await db.batch([
       db.prepare(sql).bind(...args),
