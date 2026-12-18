@@ -4,7 +4,7 @@ import { supabaseAuth } from "./auth-provider";
 import { createProductionDatabase } from "./database";
 import { privatePhotos } from "./photos";
 import {leadSettings} from '../worker/leads';
-import {websiteInquiryRoute,websitePreviewOrigins} from '../worker/website-inquiries';
+import {checkContactRoute,websiteInquiryRoute,websitePreviewOrigins} from '../worker/website-inquiries';
 
 export function productionApi(env: Env, auth: Pick<PublicAuth, "identity" | "route">) {
   return async (request: Request): Promise<Response> => {
@@ -13,6 +13,8 @@ export function productionApi(env: Env, auth: Pick<PublicAuth, "identity" | "rou
     if (!env.APP_ORIGIN || url.origin !== env.APP_ORIGIN || (!["GET", "HEAD"].includes(request.method) && request.headers.get("origin") !== env.APP_ORIGIN)) {
       return Response.json({ error: "Open MyIntel on its configured address." }, { status: 403, headers: { "Cache-Control": "no-store" } });
     }
+    // Runs after the same-origin check above and never resolves an account.
+    if(url.pathname==='/api/check-contact'&&env.LEADS)return checkContactRoute(request,env.DB,env.LEADS);
     if (url.pathname.startsWith("/api/auth/")) {
       if(['/api/auth/request-code','/api/auth/verify-code'].includes(url.pathname)&&!env.LEADS?.enabled)return Response.json({error:'Email codes are not enabled here.'},{status:503});
       return auth.route(request);

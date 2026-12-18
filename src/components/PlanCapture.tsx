@@ -5,8 +5,9 @@ import type {AccountUser} from '../domain/services';
 import {EmailVerification} from './EmailVerification';
 import {newImportId,postJson,saveSelectedDraft,verifiedAccount} from '../lib/lead-client';
 import {createUuid} from '../lib/ids';
+import {contactFor} from '../lib/check-contact';
 export function PlanCapture({state,user}:{state:CaseState;user?:AccountUser|null}){
- const [enabled,setEnabled]=useState(false),[delivery,setDelivery]=useState(false),[name,setName]=useState(''),[email,setEmail]=useState(user?.email??''),[zip,setZip]=useState(''),[phone,setPhone]=useState('');
+ const [enabled,setEnabled]=useState(false),[delivery,setDelivery]=useState(false),[given]=useState(()=>contactFor(state.id)),[name,setName]=useState(given?.name??''),[email,setEmail]=useState(user?.email??given?.email??''),[zip,setZip]=useState(''),[phone,setPhone]=useState('');
  const [contact,setContact]=useState(false),[share,setShare]=useState(false),[verify,setVerify]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState<{id:string;emailStatus:string}|null>(null),[emailPlan,setEmailPlan]=useState(true);
  const id=useRef(createUuid()),importId=useRef(newImportId()),selected=useRef<CaseState|null>(null);
  useEffect(()=>{fetch('/api/lead-config').then(r=>r.ok?r.json():Promise.resolve({enabled:false,deliveryEnabled:false,shopUrl:""})).then(d=>{setEnabled(!!d.enabled);setDelivery(!!d.deliveryEnabled)}).catch(()=>{})},[]);
